@@ -77,7 +77,7 @@ python ask.py -v "How many leave days does E102 have left?"   # -v prints the tr
 python ask.py                       # interactive chat
 python run_tests.py                 # the 10 test questions → README + tests/results.md
 python eval_grounding.py            # 22-question grounding eval with a score
-pytest                              # 17 unit tests for guardrails and chunking (no LLM/DB needed)
+pytest                              # 17 guardrail/chunking tests + 4 leave-lookup tests (these need Postgres, else skipped)
 ```
 
 Use a hosted model instead: copy `.env.example` to `.env`, set `LLM_PROVIDER=gemini` and
@@ -125,6 +125,10 @@ fixed and parameterized, the ID is validated (`^E\d{3}$`), and the server logs i
 `helpdesk_ro`, a role with `SELECT` only. Even a successful injection can't change or dump the
 database. The agent still discovers tools over MCP (`list_tools`) and calls them over stdio, so
 any MCP client (Claude Desktop, the MCP Inspector) can use the same server.
+
+**Leave balances say which year they are from.** The lookup returns the latest year on record, not
+strictly the current one, because in early January the new balances may not be loaded yet. If they
+are last year's, code adds a note to the answer; the 3B model left it out when I relied on it.
 
 **One chunk per policy section.** Policies are split on `##` headings, so every chunk maps to a
 citable "document § section" and sources come from metadata, not from the LLM (which could

@@ -32,6 +32,7 @@ class State(TypedDict, total=False):
     chunks: list             # retrieved policy chunks
     tool: str                # MCP tool that was called
     tool_result: str         # its (redacted) JSON output
+    note: str                # caveat from the tool that must reach the user (e.g. last year's balances)
     answer: str
     sources: list[str]
     trace: list[str]         # human-readable log of what happened, for demos/debugging
@@ -166,16 +167,19 @@ def build_graph(session: ClientSession, llm=None):
         tool = choice.tool if choice.tool in names else "get_employee_profile"
         result = await session.call_tool(tool, {"employee_id": eid.group(0).upper()})
         raw = result.content[0].text if result.content else "{}"
+        note = ""
         try:
             data = json.loads(raw)
             if isinstance(data, dict) and "error" in data:   # e.g. unknown employee: no LLM needed
                 return {"tool": tool, "answer": data["error"], "sources": [],
                         "trace": log(state, f"employee_mcp: {tool} returned an error")}
+            if isinstance(data, dict):
+                note = data.pop("note", "")
             raw = to_text(data)
         except json.JSONDecodeError:
             pass
         safe = guardrails.redact_pii(raw)                      # PII never reaches the LLM
-        return {"tool": tool, "tool_result": safe,
+        return {"tool": tool, "tool_result": safe, "note": note,
                 "trace": log(state, f"employee_mcp: called {tool}({eid.group(0).upper()}) via MCP")}
 
     async def generate(state: State) -> State:
@@ -198,6 +202,8 @@ def build_graph(session: ClientSession, llm=None):
         if "NOT_FOUND" in answer:
             return {"answer": guardrails.NOT_FOUND_ANSWER, "sources": [],
                     "trace": log(state, "generate: LLM said the context doesn't answer it")}
+        if state.get("note"):            # added by code: a small model tends to leave caveats out
+            answer += f"\n\nNote: {state['note']}"
         return {"answer": answer, "sources": sources, "trace": log(state, "generate: answered")}
 
     async def refuse(state: State) -> State:

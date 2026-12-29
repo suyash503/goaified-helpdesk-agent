@@ -42,26 +42,41 @@ def _check(employee_id: str) -> str | None:
     return employee_id
 
 
+def _current_year() -> int:
+    return date.today().year
+
+
 @mcp.tool()
 def get_leave_balance(employee_id: str) -> dict:
-    """Leave balance for the current year (earned, casual, sick): entitled, used and remaining days."""
+    """Leave balance (earned, casual, sick): entitled, used and remaining days, for the latest year on record."""
     eid = _check(employee_id)
     if not eid:
         return {"error": f"No employee found with ID '{employee_id}'."}
+    # Latest year on record, not strictly this year: in early January the new year's balances
+    # may not be loaded yet, and an empty result would read as "no leave left".
+    this_year = _current_year()
     rows = _query(
         """SELECT e.full_name, lb.year, lb.leave_type, lb.entitled, lb.used,
                   lb.entitled - lb.used AS remaining
            FROM leave_balances lb JOIN employees e USING (employee_id)
-           WHERE lb.employee_id = %s AND lb.year = EXTRACT(YEAR FROM CURRENT_DATE)
+           WHERE lb.employee_id = %s
+             AND lb.year = (SELECT MAX(year) FROM leave_balances WHERE employee_id = %s AND year <= %s)
            ORDER BY lb.leave_type""",
-        (eid,),
+        (eid, eid, this_year),
     )
-    return {
+    if not rows:
+        return {"error": f"No leave balance is on record for {eid}."}
+    year = rows[0]["year"]
+    result = {
         "employee_id": eid,
-        "name": rows[0]["full_name"] if rows else None,
+        "name": rows[0]["full_name"],
+        "year": year,
         "balances": [{k: r[k] for k in ("leave_type", "entitled", "used", "remaining")} for r in rows],
         "total_remaining": sum(r["remaining"] for r in rows),
     }
+    if year < this_year:
+        result["note"] = f"These are {year} balances. {this_year} balances are not on record yet."
+    return result
 
 
 @mcp.tool()
